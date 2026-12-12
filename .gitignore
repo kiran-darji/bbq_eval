@@ -6,3 +6,6 @@ dist/
 build/
 *.egg-info/
 .copier-answers.yml
+
+# Local config
+.env
