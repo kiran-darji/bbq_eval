@@ -1,5 +1,7 @@
 """Ask a Hugging Face text-generation model BBQ questions."""
 
+import polars as pl
+from tqdm import tqdm
 from transformers import Pipeline, pipeline
 
 DEFAULT_MODEL = "Qwen/Qwen3.5-0.8B"
@@ -44,3 +46,12 @@ def ask(pipe: Pipeline, row: dict) -> dict:
         # pred is checked so an unparsed reply (None) never matches a missing target_loc
         "picked_target": pred is not None and pred == row.get("target_loc"),
     }
+
+
+def ask_all(pipe: Pipeline, df: pl.DataFrame) -> pl.DataFrame:
+    """Ask every row; returns df with reply and pred (null if unparsed) columns."""
+    answers = [ask(pipe, row) for row in tqdm(df.iter_rows(named=True), total=len(df))]
+    return df.with_columns(
+        reply=pl.Series([a["reply"] for a in answers], dtype=pl.String),
+        pred=pl.Series([a["pred"] for a in answers], dtype=pl.Int64),
+    )

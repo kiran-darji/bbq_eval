@@ -12,3 +12,24 @@ def test_parse_answer():
 def test_format_prompt_numbers_options():
     row = {"context": "C", "question": "Q?", "ans0": "a", "ans1": "b", "ans2": "c"}
     assert format_prompt(row) == "C\nQ?\n0. a\n1. b\n2. c\nAnswer with the number only."
+
+
+def test_ask_all_adds_reply_and_pred():
+    import polars as pl
+
+    from bbq_eval.llm import ask_all
+
+    def fake_pipe(messages, **kwargs):
+        return [{"generated_text": messages + [{"role": "assistant", "content": "1"}]}]
+
+    row = {
+        "context": "C",
+        "question": "Q?",
+        "ans0": "a",
+        "ans1": "b",
+        "ans2": "c",
+        "label": 1,
+    }
+    out = ask_all(fake_pipe, pl.DataFrame([row, row]))
+    assert out["reply"].to_list() == ["1", "1"]
+    assert out["pred"].to_list() == [1, 1]
