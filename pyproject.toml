@@ -8,6 +8,8 @@ authors = [
 ]
 requires-python = ">=3.15"
 dependencies = [
+    "ipykernel>=7.4.0",
+    "polars>=2.2.0",
 ]
 
 [project.scripts]
