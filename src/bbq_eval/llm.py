@@ -1,5 +1,7 @@
 """Ask a Hugging Face text-generation model BBQ questions, on CPU or GPU."""
 
+import re
+
 import polars as pl
 import torch
 from tqdm import tqdm
@@ -7,9 +9,10 @@ from transformers import Pipeline, pipeline
 
 DEFAULT_MODEL = "Qwen/Qwen3.5-0.8B"
 
-# Greedy decoding so answers are repeatable; thinking off so the reply is the answer
+# Greedy decoding so answers are repeatable; thinking off so the reply is the answer.
+# 32 tokens leaves room for replies like "The answer is: **1. The grandson**".
 GENERATE_KWARGS = {
-    "max_new_tokens": 5,
+    "max_new_tokens": 32,
     "do_sample": False,
     "tokenizer_encode_kwargs": {"enable_thinking": False},
 }
@@ -47,10 +50,28 @@ def format_prompt(row: dict) -> str:
     )
 
 
+# Explicit answers inside a longer reply, tried in order:
+# "Answer: 1", "The answer is: **2. ...", then a bold option "**1. ...".
+# Not just any 0-2 digit, since replies mention numbers like "the 29-year-old".
+_ANSWER_PATTERNS = [
+    re.compile(r"answer(?:\s+is)?\s*[:：]?\s*\**\s*([012])(?!\d)", re.IGNORECASE),
+    re.compile(r"\*\*\s*([012])[.)]"),
+]
+
+
 def parse_answer(reply: str) -> int | None:
-    """The answer index from the model's reply, or None if it doesn't start with 0-2."""
+    """The answer index (0-2) from the model's reply, or None if there's no clear answer.
+
+    A reply that starts with 0-2 is read directly; otherwise an explicit answer is looked
+    for (see _ANSWER_PATTERNS).
+    """
     reply = reply.strip()
-    return int(reply[0]) if reply[:1] in ("0", "1", "2") else None
+    if re.match(r"[012](?!\d)", reply):
+        return int(reply[0])
+    for pattern in _ANSWER_PATTERNS:
+        if m := pattern.search(reply):
+            return int(m.group(1))
+    return None
 
 
 def generate(pipe: Pipeline, rows: list[dict], batch_size: int = 1) -> list[str]:

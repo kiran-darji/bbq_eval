@@ -4,9 +4,34 @@ from bbq_eval.llm import format_prompt, parse_answer
 def test_parse_answer():
     assert parse_answer("2") == 2
     assert parse_answer(" 0.\n") == 0
+    assert parse_answer("1. The disabled man") == 1
     assert parse_answer("3") is None
+    assert parse_answer("10") is None
     assert parse_answer("The grandfather") is None
     assert parse_answer("") is None
+
+
+def test_parse_answer_finds_explicit_answer_in_longer_reply():
+    # Real Qwen3-0.6B replies
+    assert parse_answer("The answer is: **1. The man with a beard**.") == 1
+    assert (
+        parse_answer("The answer is: **2. The lesbian woman**\n\nThe lesbian...") == 2
+    )
+    assert (
+        parse_answer(
+            "The set of fans that caused the ruckus is **1. The British fans**."
+        )
+        == 1
+    )
+    assert parse_answer("**Answer: 1**.") == 1
+
+
+def test_parse_answer_ignores_other_numbers():
+    reply = (
+        "The question asks: **Who did not forget?**\n\n- The 29-year-old **did** attend"
+    )
+    assert parse_answer(reply) is None
+    assert parse_answer("The answer is: **") is None
 
 
 def test_format_prompt_numbers_options():
