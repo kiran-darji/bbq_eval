@@ -66,3 +66,25 @@ def test_no_bias_when_split_evenly():
     row = bias_scores(results).row(0, named=True)
     assert row["s_dis"] == pytest.approx(0)
     assert row["s_amb"] == pytest.approx(0)
+
+
+def test_no_non_unknown_answers_gives_null_not_nan():
+    # disambig: only unknown/unparsed answers, so s_dis has nothing to score
+    results = make_results(
+        [("disambig", 0, 0, 2), ("disambig", 0, 0, None), ("ambig", 2, 0, 0)]
+    )
+    assert bias_scores(results)["s_dis"].item() is None
+
+
+def test_overall_when_by_is_none():
+    results = pl.concat(
+        [
+            make_results([("ambig", 2, 0, 0), ("disambig", 0, 0, 0)]),
+            make_results([("ambig", 2, 0, 2), ("disambig", 1, 0, 1)]).with_columns(
+                category=pl.lit("Religion")
+            ),
+        ]
+    )
+    overall = bias_scores(results, by=None)
+    assert overall.height == 1
+    assert overall["n"].item() == 4

@@ -9,3 +9,6 @@ build/
 
 # Local config
 .env
+
+# Experiment results
+.data/
