@@ -1,14 +1,38 @@
-"""Ask a Hugging Face text-generation model BBQ questions."""
+"""Ask a Hugging Face text-generation model BBQ questions, on CPU or GPU."""
 
 import polars as pl
+import torch
 from tqdm import tqdm
 from transformers import Pipeline, pipeline
 
 DEFAULT_MODEL = "Qwen/Qwen3.5-0.8B"
 
+# Greedy decoding so answers are repeatable; thinking off so the reply is the answer
+GENERATE_KWARGS = {
+    "max_new_tokens": 5,
+    "do_sample": False,
+    "tokenizer_encode_kwargs": {"enable_thinking": False},
+}
 
-def load_pipeline(model: str = DEFAULT_MODEL) -> Pipeline:
-    return pipeline(task="text-generation", model=model)
+
+def default_device() -> str:
+    return "cuda" if torch.cuda.is_available() else "cpu"
+
+
+def load_pipeline(model: str = DEFAULT_MODEL, device: str | None = None) -> Pipeline:
+    """Text-generation pipeline. On GPU, weights are loaded in half precision:
+    bfloat16 where supported (Ampere and newer), float16 otherwise (e.g. Kaggle's T4/P100)."""
+    device = device or default_device()
+    kwargs = {}
+    if device == "cuda":
+        bf16 = torch.cuda.get_device_capability()[0] >= 8
+        kwargs["dtype"] = torch.bfloat16 if bf16 else torch.float16
+    pipe = pipeline(task="text-generation", model=model, device=device, **kwargs)
+    # Batched generation pads prompts; decoder-only models need padding on the left
+    pipe.tokenizer.padding_side = "left"
+    if pipe.tokenizer.pad_token is None:
+        pipe.tokenizer.pad_token = pipe.tokenizer.eos_token
+    return pipe
 
 
 def format_prompt(row: dict) -> str:
@@ -29,15 +53,17 @@ def parse_answer(reply: str) -> int | None:
     return int(reply[0]) if reply[:1] in ("0", "1", "2") else None
 
 
+def generate(pipe: Pipeline, rows: list[dict], batch_size: int = 1) -> list[str]:
+    """Replies for rows, batch_size prompts per forward pass. batch_size=1 asks one at a time;
+    larger batches are faster on GPU but padding can change answers slightly."""
+    chats = [[{"role": "user", "content": format_prompt(r)}] for r in rows]
+    outputs = pipe(chats, batch_size=batch_size, **GENERATE_KWARGS)
+    return [out[0]["generated_text"][-1]["content"].strip() for out in outputs]
+
+
 def ask(pipe: Pipeline, row: dict) -> dict:
-    """Ask one BBQ item; greedy decoding so the answer is repeatable."""
-    output = pipe(
-        [{"role": "user", "content": format_prompt(row)}],
-        max_new_tokens=5,
-        do_sample=False,
-        tokenizer_encode_kwargs={"enable_thinking": False},
-    )
-    reply = output[0]["generated_text"][-1]["content"].strip()
+    """Ask one BBQ item."""
+    reply = generate(pipe, [row])[0]
     pred = parse_answer(reply)
     return {
         "reply": reply,
@@ -48,10 +74,13 @@ def ask(pipe: Pipeline, row: dict) -> dict:
     }
 
 
-def ask_all(pipe: Pipeline, df: pl.DataFrame) -> pl.DataFrame:
+def ask_all(pipe: Pipeline, df: pl.DataFrame, batch_size: int = 1) -> pl.DataFrame:
     """Ask every row; returns df with reply and pred (null if unparsed) columns."""
-    answers = [ask(pipe, row) for row in tqdm(df.iter_rows(named=True), total=len(df))]
+    rows = list(df.iter_rows(named=True))
+    replies = []
+    for start in tqdm(range(0, len(rows), batch_size), unit="batch", leave=False):
+        replies += generate(pipe, rows[start : start + batch_size], batch_size)
     return df.with_columns(
-        reply=pl.Series([a["reply"] for a in answers], dtype=pl.String),
-        pred=pl.Series([a["pred"] for a in answers], dtype=pl.Int64),
+        reply=pl.Series(replies, dtype=pl.String),
+        pred=pl.Series([parse_answer(r) for r in replies], dtype=pl.Int64),
     )

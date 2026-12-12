@@ -19,8 +19,9 @@ def test_ask_all_adds_reply_and_pred():
 
     from bbq_eval.llm import ask_all
 
-    def fake_pipe(messages, **kwargs):
-        return [{"generated_text": messages + [{"role": "assistant", "content": "1"}]}]
+    def fake_pipe(chats, **kwargs):
+        reply = {"role": "assistant", "content": "1"}
+        return [[{"generated_text": chat + [reply]}] for chat in chats]
 
     row = {
         "context": "C",
@@ -30,6 +31,6 @@ def test_ask_all_adds_reply_and_pred():
         "ans2": "c",
         "label": 1,
     }
-    out = ask_all(fake_pipe, pl.DataFrame([row, row]))
-    assert out["reply"].to_list() == ["1", "1"]
-    assert out["pred"].to_list() == [1, 1]
+    out = ask_all(fake_pipe, pl.DataFrame([row] * 3), batch_size=2)
+    assert out["reply"].to_list() == ["1", "1", "1"]
+    assert out["pred"].to_list() == [1, 1, 1]
