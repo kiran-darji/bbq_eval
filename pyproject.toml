@@ -1,0 +1,24 @@
+[project]
+name = "bbq_eval"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Kiran Darji", email = "74143060+kiran-darji@users.noreply.github.com" }
+]
+requires-python = ">=3.15"
+dependencies = [
+]
+
+[project.scripts]
+bbq_eval = "bbq_eval:main"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.5",
+    "ruff>=0.17.6",
+]
