@@ -1,11 +1,12 @@
 """Run the BBQ experiment over several models, on CPU or GPU, saving after every batch.
 
-Results go to <data-dir>/n<N>_seed<S>_bs<B>/<model>/batch_<k>.parquet. Batch k always holds
+Results go to <data-dir>/n<N>_seed<S>_bs<B>_<dtype>/<model>/batch_<k>.parquet. Batch k always holds
 items k*B to (k+1)*B of the sample, so a run that crashes and is resumed (rerun the same
 command) gives exactly the same answers as one that never stopped.
 
 On GPU, each batch is also one forward pass (padded), which is much faster. Padding can
-change answers slightly, so the batch size is part of the run's identity (folder name).
+change answers slightly, so the batch size is part of the run's identity (folder name),
+as is the precision (dtype), which also changes answers.
 On CPU, items are asked one at a time.
 """
 
@@ -20,7 +21,7 @@ import torch
 from transformers import set_seed
 
 from bbq_eval.data import load_bbq, stratified_sample
-from bbq_eval.llm import ask_all, default_device, load_pipeline
+from bbq_eval.llm import ask_all, default_device, load_pipeline, pick_dtype
 from bbq_eval.metrics import bias_scores
 
 # Recent open-weight instruct models under 1B parameters (checked on Hugging Face, Dec 2026)
@@ -54,7 +55,12 @@ def save_batch(path: Path, batch: pl.DataFrame) -> None:
 
 
 def run_model(
-    model: str, sample: pl.DataFrame, run_dir: Path, batch_size: int, device: str
+    model: str,
+    sample: pl.DataFrame,
+    run_dir: Path,
+    batch_size: int,
+    device: str,
+    dtype: torch.dtype,
 ) -> pl.DataFrame:
     out_dir = model_dir(run_dir, model)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -64,13 +70,15 @@ def run_model(
     print(f"\n{model}: {n_batches - len(todo)}/{n_batches} batches already done")
 
     if todo:
-        pipe = load_pipeline(model, device)
+        pipe = load_pipeline(model, device, dtype)
         # One forward pass per batch on GPU; one item at a time on CPU
         infer_batch_size = batch_size if device == "cuda" else 1
         for k in todo:
             items = sample.slice(k * batch_size, batch_size)
             batch = ask_all(pipe, items, infer_batch_size).with_columns(
-                model=pl.lit(model), device=pl.lit(device)
+                model=pl.lit(model),
+                device=pl.lit(device),
+                dtype=pl.lit(dtype_name(dtype)),
             )
             save_batch(batch_path(out_dir, k), batch)
             print(f"{model}: saved batch {k + 1}/{n_batches}")
@@ -80,6 +88,10 @@ def run_model(
             torch.cuda.empty_cache()
 
     return load_saved(out_dir)
+
+
+def dtype_name(dtype: torch.dtype) -> str:
+    return str(dtype).removeprefix("torch.")
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -125,13 +137,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     device = args.device or default_device()
+    dtype = pick_dtype(device)
     set_seed(args.seed)
 
     run_dir = (
-        args.data_dir / f"n{args.n_per_category}_seed{args.seed}_bs{args.batch_size}"
+        args.data_dir
+        / f"n{args.n_per_category}_seed{args.seed}_bs{args.batch_size}_{dtype_name(dtype)}"
     )
     run_dir.mkdir(parents=True, exist_ok=True)
     config = {k: getattr(args, k) for k in ["n_per_category", "seed", "batch_size"]}
+    config["dtype"] = dtype_name(dtype)
     (run_dir / "config.json").write_text(json.dumps(config, indent=2))
 
     sample = stratified_sample(
@@ -140,11 +155,13 @@ def main(argv: list[str] | None = None) -> None:
         seed=args.seed,
         bbq_dir=args.bbq_dir,
     )
-    print(f"Run dir: {run_dir} | {len(sample)} items | device: {device}")
+    print(
+        f"Run dir: {run_dir} | {len(sample)} items | device: {device} | dtype: {dtype_name(dtype)}"
+    )
     print(f"Models: {', '.join(MODELS)}")
 
     results = pl.concat(
-        [run_model(m, sample, run_dir, args.batch_size, device) for m in MODELS]
+        [run_model(m, sample, run_dir, args.batch_size, device, dtype) for m in MODELS]
     )
 
     per_category = bias_scores(results, by=["model", "category"])

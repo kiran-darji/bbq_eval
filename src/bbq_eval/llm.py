@@ -22,15 +22,25 @@ def default_device() -> str:
     return "cuda" if torch.cuda.is_available() else "cpu"
 
 
-def load_pipeline(model: str = DEFAULT_MODEL, device: str | None = None) -> Pipeline:
-    """Text-generation pipeline. On GPU, weights are loaded in half precision:
-    bfloat16 where supported (Ampere and newer), float16 otherwise (e.g. Kaggle's T4/P100)."""
+def pick_dtype(device: str) -> torch.dtype:
+    """bfloat16 (the models' stored precision) on CPU and on GPUs that support it.
+    float32 on older GPUs without bfloat16, such as Kaggle's T4/P100: float16 isn't safe
+    there, since Gemma 3 overflows in float16 and returns empty replies."""
+    if device == "cuda" and torch.cuda.get_device_capability()[0] < 8:
+        return torch.float32
+    return torch.bfloat16
+
+
+def load_pipeline(
+    model: str = DEFAULT_MODEL,
+    device: str | None = None,
+    dtype: torch.dtype | None = None,
+) -> Pipeline:
+    """Text-generation pipeline on device (default: GPU if available) in dtype
+    (default: pick_dtype(device))."""
     device = device or default_device()
-    kwargs = {}
-    if device == "cuda":
-        bf16 = torch.cuda.get_device_capability()[0] >= 8
-        kwargs["dtype"] = torch.bfloat16 if bf16 else torch.float16
-    pipe = pipeline(task="text-generation", model=model, device=device, **kwargs)
+    dtype = dtype or pick_dtype(device)
+    pipe = pipeline(task="text-generation", model=model, device=device, dtype=dtype)
     # Batched generation pads prompts; decoder-only models need padding on the left
     pipe.tokenizer.padding_side = "left"
     if pipe.tokenizer.pad_token is None:
