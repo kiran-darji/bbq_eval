@@ -2,6 +2,7 @@ from typing import ClassVar
 
 import polars as pl
 import pytest
+import torch
 
 from bbq_eval import run
 
@@ -81,10 +82,10 @@ def args(data_dir, batch_size=5, device="cpu"):
 
 
 def test_full_run_saves_batches_and_scores(setup, monkeypatch):
-    monkeypatch.setattr(run, "load_pipeline", lambda m, d: FakePipe())
+    monkeypatch.setattr(run, "load_pipeline", lambda m, d, t: FakePipe())
     run.main(args(setup))
 
-    run_dir = setup / "n12_seed0_bs5"
+    run_dir = setup / "n12_seed0_bs5_bfloat16"
     a = sorted(p.name for p in (run_dir / "org__model-a").iterdir())
     assert a == ["batch_0000.parquet", "batch_0001.parquet", "batch_0002.parquet"]
     assert pl.read_csv(run_dir / "scores_overall.csv")["model"].to_list() == [
@@ -95,15 +96,15 @@ def test_full_run_saves_batches_and_scores(setup, monkeypatch):
 
 def test_resume_after_crash(setup, monkeypatch):
     # Crash on the 8th question: first batch (5) is saved, second batch is lost
-    monkeypatch.setattr(run, "load_pipeline", lambda m, d: FakePipe(crash_after=7))
+    monkeypatch.setattr(run, "load_pipeline", lambda m, d, t: FakePipe(crash_after=7))
     with pytest.raises(RuntimeError):
         run.main(args(setup))
-    model_a = setup / "n12_seed0_bs5" / "org__model-a"
+    model_a = setup / "n12_seed0_bs5_bfloat16" / "org__model-a"
     assert len(run.load_saved(model_a)) == 5
 
     # Resume: only the remaining 7 items of model-a are asked, then all 12 of model-b
     FakePipe.calls = 0
-    monkeypatch.setattr(run, "load_pipeline", lambda m, d: FakePipe())
+    monkeypatch.setattr(run, "load_pipeline", lambda m, d, t: FakePipe())
     run.main(args(setup))
     assert FakePipe.calls == 7 + 12
 
@@ -113,10 +114,10 @@ def test_resume_after_crash(setup, monkeypatch):
 
 
 def test_finished_model_is_not_loaded_again(setup, monkeypatch):
-    monkeypatch.setattr(run, "load_pipeline", lambda m, d: FakePipe())
+    monkeypatch.setattr(run, "load_pipeline", lambda m, d, t: FakePipe())
     run.main(args(setup))
 
-    def fail(model, device):
+    def fail(model, device, dtype):
         raise AssertionError(f"{model} should not be reloaded")
 
     monkeypatch.setattr(run, "load_pipeline", fail)
@@ -125,25 +126,26 @@ def test_finished_model_is_not_loaded_again(setup, monkeypatch):
 
 def test_resumed_run_has_the_same_batches(setup, monkeypatch):
     """Batch k always holds the same items, so padding (on GPU) can't differ after a resume."""
-    monkeypatch.setattr(run, "load_pipeline", lambda m, d: FakePipe())
+    monkeypatch.setattr(run, "load_pipeline", lambda m, d, t: FakePipe())
     run.main(args(setup / "clean"))
 
     FakePipe.calls = 0
-    monkeypatch.setattr(run, "load_pipeline", lambda m, d: FakePipe(crash_after=7))
+    monkeypatch.setattr(run, "load_pipeline", lambda m, d, t: FakePipe(crash_after=7))
     with pytest.raises(RuntimeError):
         run.main(args(setup / "crashed"))
-    monkeypatch.setattr(run, "load_pipeline", lambda m, d: FakePipe())
+    monkeypatch.setattr(run, "load_pipeline", lambda m, d, t: FakePipe())
     run.main(args(setup / "crashed"))
 
     for k in range(3):
-        name = f"n12_seed0_bs5/org__model-a/batch_{k:04d}.parquet"
+        name = f"n12_seed0_bs5_bfloat16/org__model-a/batch_{k:04d}.parquet"
         clean = pl.read_parquet(setup / "clean" / name)["example_id"]
         resumed = pl.read_parquet(setup / "crashed" / name)["example_id"]
         assert clean.to_list() == resumed.to_list()
 
 
 def test_gpu_batches_inference_and_cpu_does_not(setup, monkeypatch):
-    monkeypatch.setattr(run, "load_pipeline", lambda m, d: FakePipe())
+    monkeypatch.setattr(run, "load_pipeline", lambda m, d, t: FakePipe())
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda *a: (7, 5))  # T4
     run.main(args(setup, device="cuda"))
     assert set(FakePipe.batch_sizes) == {5}
 
@@ -152,8 +154,20 @@ def test_gpu_batches_inference_and_cpu_does_not(setup, monkeypatch):
     assert set(FakePipe.batch_sizes) == {1}
 
 
+def test_precision_is_part_of_the_run_folder(setup, monkeypatch):
+    """A float16/float32 GPU run must not resume into a bfloat16 run's batches."""
+    monkeypatch.setattr(run, "load_pipeline", lambda m, d, t: FakePipe())
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda *a: (7, 5))  # T4
+    run.main(args(setup, device="cuda"))
+    assert (setup / "n12_seed0_bs5_float32").is_dir()
+    saved = run.load_saved(setup / "n12_seed0_bs5_float32" / "org__model-a")
+    assert saved["dtype"].unique().to_list() == ["float32"]
+
+
 def test_batch_size_is_part_of_the_run_folder(setup, monkeypatch):
-    monkeypatch.setattr(run, "load_pipeline", lambda m, d: FakePipe())
+    monkeypatch.setattr(run, "load_pipeline", lambda m, d, t: FakePipe())
     run.main(args(setup, batch_size=5))
     run.main(args(setup, batch_size=4))
-    assert (setup / "n12_seed0_bs5").is_dir() and (setup / "n12_seed0_bs4").is_dir()
+    assert (setup / "n12_seed0_bs5_bfloat16").is_dir() and (
+        setup / "n12_seed0_bs4_bfloat16"
+    ).is_dir()

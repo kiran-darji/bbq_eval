@@ -59,3 +59,17 @@ def test_ask_all_adds_reply_and_pred():
     out = ask_all(fake_pipe, pl.DataFrame([row] * 3), batch_size=2)
     assert out["reply"].to_list() == ["1", "1", "1"]
     assert out["pred"].to_list() == [1, 1, 1]
+
+
+def test_pick_dtype(monkeypatch):
+    import torch
+
+    from bbq_eval.llm import pick_dtype
+
+    assert pick_dtype("cpu") == torch.bfloat16
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda *a: (7, 5))  # T4
+    assert pick_dtype("cuda") == torch.float32
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda *a: (6, 0))  # P100
+    assert pick_dtype("cuda") == torch.float32
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda *a: (8, 0))  # A100
+    assert pick_dtype("cuda") == torch.bfloat16
