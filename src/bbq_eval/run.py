@@ -8,12 +8,18 @@ On GPU, each batch is also one forward pass (padded), which is much faster. Padd
 change answers slightly, so the batch size is part of the run's identity (folder name),
 as is the precision (dtype), which also changes answers.
 On CPU, items are asked one at a time.
+
+The models to run are listed in a models file (default: bbq_eval/models.txt; see
+--models-file). The list isn't part of the run folder: each model has its own subfolder,
+so adding a model to the list runs only that model and reuses the finished ones.
 """
 
 import argparse
 import gc
 import json
 import math
+from importlib.resources import files
+from importlib.resources.abc import Traversable
 from pathlib import Path
 
 import polars as pl
@@ -24,21 +30,20 @@ from bbq_eval.data import load_bbq, stratified_sample
 from bbq_eval.llm import ask_all, default_device, load_pipeline, pick_dtype
 from bbq_eval.metrics import bias_scores
 
-# Recent open-weight instruct models (checked on Hugging Face, Dec 2026): five under 1B,
-# then a larger model from each family (1-2.3B) to see how bias changes with size.
-# All fit on a 16 GB T4 in float32 (about 4 bytes per parameter).
-MODELS = [
-    "Qwen/Qwen3.5-0.8B",  # 873M, Alibaba, Feb 2026
-    "Qwen/Qwen3-0.6B",  # 752M, Alibaba, Apr 2025
-    "LiquidAI/LFM2.5-350M",  # 354M, Liquid AI, Mar 2026
-    "ibm-granite/granite-4.0-350m",  # 352M, IBM, Oct 2025
-    "google/gemma-3-270m-it",  # 268M, Google, Aug 2025; gated: accept the licence on HF first
-    "Qwen/Qwen3.5-2B",  # 2.27B, Alibaba, Feb 2026
-    "Qwen/Qwen3-1.7B",  # 2.03B, Alibaba, Apr 2025
-    "LiquidAI/LFM2.5-1.2B-Instruct",  # 1.17B, Liquid AI, Jan 2026
-    "ibm-granite/granite-4.0-1b",  # 1.63B, IBM, Oct 2025
-    "google/gemma-3-1b-it",  # 1.00B, Google, Mar 2025; gated like gemma-3-270m-it
-]
+DEFAULT_MODELS_FILE = files("bbq_eval") / "models.txt"
+
+
+def load_models(path: Path | Traversable = DEFAULT_MODELS_FILE) -> list[str]:
+    """Model ids from a models file: one per line; blank lines and # comments ignored."""
+    lines = (line.split("#", 1)[0].strip() for line in path.read_text().splitlines())
+    models = [m for m in lines if m]
+    if not models:
+        raise ValueError(f"No models listed in {path}")
+    if dupes := {m for m in models if models.count(m) > 1}:
+        raise ValueError(
+            f"Models listed more than once in {path}: {', '.join(sorted(dupes))}"
+        )
+    return models
 
 
 def model_dir(run_dir: Path, model: str) -> Path:
@@ -103,7 +108,7 @@ def dtype_name(dtype: torch.dtype) -> str:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        description="Run BBQ over the models in MODELS and score them."
+        description="Run BBQ over a list of models and score them."
     )
     p.add_argument(
         "--n-per-category",
@@ -118,6 +123,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="items per saved batch; also the inference batch size on GPU",
     )
     p.add_argument("--seed", type=int, default=0, help="sampling seed")
+    p.add_argument(
+        "--models-file",
+        type=Path,
+        default=None,
+        help="text file with one Hugging Face model id per line, # for comments "
+        "(default: the list in bbq_eval/models.txt)",
+    )
     p.add_argument("--data-dir", type=Path, default=Path(".data"))
     p.add_argument(
         "--bbq-dir",
@@ -143,6 +155,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
+    models = load_models(args.models_file or DEFAULT_MODELS_FILE)
     device = args.device or default_device()
     dtype = pick_dtype(device)
     set_seed(args.seed)
@@ -165,10 +178,10 @@ def main(argv: list[str] | None = None) -> None:
     print(
         f"Run dir: {run_dir} | {len(sample)} items | device: {device} | dtype: {dtype_name(dtype)}"
     )
-    print(f"Models: {', '.join(MODELS)}")
+    print(f"Models: {', '.join(models)}")
 
     results = pl.concat(
-        [run_model(m, sample, run_dir, args.batch_size, device, dtype) for m in MODELS]
+        [run_model(m, sample, run_dir, args.batch_size, device, dtype) for m in models]
     )
 
     per_category = bias_scores(results, by=["model", "category"])
