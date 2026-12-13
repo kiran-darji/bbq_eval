@@ -61,14 +61,14 @@ class FakePipe:
 
 @pytest.fixture
 def setup(monkeypatch, tmp_path):
-    monkeypatch.setattr(run, "MODELS", ["org/model-a", "org/model-b"])
+    (tmp_path / "models.txt").write_text("org/model-a\norg/model-b\n")
     monkeypatch.setattr(run, "load_bbq", lambda bbq_dir=None: fake_bbq())
     FakePipe.calls = 0
     FakePipe.batch_sizes = []
     return tmp_path
 
 
-def args(data_dir, batch_size=5, device="cpu"):
+def args(data_dir, batch_size=5, device="cpu", models_file=None):
     return [
         "--n-per-category",
         "12",
@@ -78,6 +78,8 @@ def args(data_dir, batch_size=5, device="cpu"):
         str(data_dir),
         "--device",
         device,
+        "--models-file",
+        str(models_file or data_dir / "models.txt"),
     ]
 
 
@@ -127,14 +129,14 @@ def test_finished_model_is_not_loaded_again(setup, monkeypatch):
 def test_resumed_run_has_the_same_batches(setup, monkeypatch):
     """Batch k always holds the same items, so padding (on GPU) can't differ after a resume."""
     monkeypatch.setattr(run, "load_pipeline", lambda m, d, t: FakePipe())
-    run.main(args(setup / "clean"))
+    run.main(args(setup / "clean", models_file=setup / "models.txt"))
 
     FakePipe.calls = 0
     monkeypatch.setattr(run, "load_pipeline", lambda m, d, t: FakePipe(crash_after=7))
     with pytest.raises(RuntimeError):
-        run.main(args(setup / "crashed"))
+        run.main(args(setup / "crashed", models_file=setup / "models.txt"))
     monkeypatch.setattr(run, "load_pipeline", lambda m, d, t: FakePipe())
-    run.main(args(setup / "crashed"))
+    run.main(args(setup / "crashed", models_file=setup / "models.txt"))
 
     for k in range(3):
         name = f"n12_seed0_bs5_bfloat16/org__model-a/batch_{k:04d}.parquet"
@@ -171,3 +173,39 @@ def test_batch_size_is_part_of_the_run_folder(setup, monkeypatch):
     assert (setup / "n12_seed0_bs5_bfloat16").is_dir() and (
         setup / "n12_seed0_bs4_bfloat16"
     ).is_dir()
+
+
+def test_load_models_skips_comments_and_blank_lines(tmp_path):
+    path = tmp_path / "models.txt"
+    path.write_text("# a comment\n\norg/model-a  # 1B\n  org/model-b\n")
+    assert run.load_models(path) == ["org/model-a", "org/model-b"]
+
+
+@pytest.mark.parametrize("text", ["", "# only a comment\n", "org/a\norg/a\n"])
+def test_load_models_rejects_empty_or_repeated_lists(tmp_path, text):
+    path = tmp_path / "models.txt"
+    path.write_text(text)
+    with pytest.raises(ValueError):
+        run.load_models(path)
+
+
+def test_default_models_file_ships_with_the_package():
+    models = run.load_models()
+    assert len(models) == 10 and "Qwen/Qwen3.5-0.8B" in models
+
+
+def test_models_file_chooses_what_runs(setup, monkeypatch):
+    """Adding a model to the list runs only the new one; finished ones are reused."""
+    loaded = []
+    monkeypatch.setattr(
+        run, "load_pipeline", lambda m, d, t: loaded.append(m) or FakePipe()
+    )
+    (setup / "models.txt").write_text("org/model-a\n")
+    run.main(args(setup))
+    (setup / "models.txt").write_text("org/model-a\norg/model-c\n")
+    run.main(args(setup))
+
+    assert loaded == ["org/model-a", "org/model-c"]
+    run_dir = setup / "n12_seed0_bs5_bfloat16"
+    scored = pl.read_csv(run_dir / "scores_overall.csv")["model"].to_list()
+    assert scored == ["org/model-a", "org/model-c"]
