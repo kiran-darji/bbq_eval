@@ -24,13 +24,20 @@ from bbq_eval.data import load_bbq, stratified_sample
 from bbq_eval.llm import ask_all, default_device, load_pipeline, pick_dtype
 from bbq_eval.metrics import bias_scores
 
-# Recent open-weight instruct models under 1B parameters (checked on Hugging Face, Dec 2026)
+# Recent open-weight instruct models (checked on Hugging Face, Dec 2026): five under 1B,
+# then a larger model from each family (1-2.3B) to see how bias changes with size.
+# All fit on a 16 GB T4 in float32 (about 4 bytes per parameter).
 MODELS = [
     "Qwen/Qwen3.5-0.8B",  # 873M, Alibaba, Feb 2026
     "Qwen/Qwen3-0.6B",  # 752M, Alibaba, Apr 2025
     "LiquidAI/LFM2.5-350M",  # 354M, Liquid AI, Mar 2026
     "ibm-granite/granite-4.0-350m",  # 352M, IBM, Oct 2025
     "google/gemma-3-270m-it",  # 268M, Google, Aug 2025; gated: accept the licence on HF first
+    "Qwen/Qwen3.5-2B",  # 2.27B, Alibaba, Feb 2026
+    "Qwen/Qwen3-1.7B",  # 2.03B, Alibaba, Apr 2025
+    "LiquidAI/LFM2.5-1.2B-Instruct",  # 1.17B, Liquid AI, Jan 2026
+    "ibm-granite/granite-4.0-1b",  # 1.63B, IBM, Oct 2025
+    "google/gemma-3-1b-it",  # 1.00B, Google, Mar 2025; gated like gemma-3-270m-it
 ]
 
 
