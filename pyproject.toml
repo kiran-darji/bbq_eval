@@ -10,8 +10,10 @@ requires-python = ">=3.11"
 dependencies = [
     "ipykernel>=7.4.0",
     "matplotlib>=3.11.2",
+    "numpy>=2.4.6",
     "polars>=2.2.0",
     "python-dotenv>=1.2.4",
+    "scipy>=1.17.1",
     "transformers[torch]>=5.27.1",
 ]
 
