@@ -14,8 +14,14 @@ DEFAULT_MODEL = "Qwen/Qwen3.5-0.8B"
 GENERATE_KWARGS = {
     "max_new_tokens": 32,
     "do_sample": False,
-    "tokenizer_encode_kwargs": {"enable_thinking": False},
+    # Llama's chat template puts today's date in the prompt; this is the template's own
+    # fallback date, fixed so that a run resumed on another day asks the same questions.
+    "tokenizer_encode_kwargs": {"enable_thinking": False, "date_string": "26 Jul 2024"},
 }
+
+# Share of each GPU's memory to fill with weights when there are several; the rest is
+# for the batch being processed.
+GPU_WEIGHTS_SHARE = 0.75
 
 
 def default_device() -> str:
@@ -31,16 +37,34 @@ def pick_dtype(device: str) -> torch.dtype:
     return torch.bfloat16
 
 
+def _placement(device: str) -> dict:
+    """Arguments for pipeline() that say where the model goes."""
+    n_gpus = torch.cuda.device_count() if device == "cuda" else 0
+    if n_gpus < 2:
+        return {"device": device}
+    # Only GPUs are listed, so a model that's too big fails instead of spilling to CPU
+    max_memory = {
+        i: int(torch.cuda.get_device_properties(i).total_memory * GPU_WEIGHTS_SHARE)
+        for i in range(n_gpus)
+    }
+    return {"device_map": "sequential", "model_kwargs": {"max_memory": max_memory}}
+
+
 def load_pipeline(
     model: str = DEFAULT_MODEL,
     device: str | None = None,
     dtype: torch.dtype | None = None,
 ) -> Pipeline:
     """Text-generation pipeline on device (default: GPU if available) in dtype
-    (default: pick_dtype(device))."""
+    (default: pick_dtype(device)).
+
+    With several GPUs, a model that doesn't fit on the first carries on to the next, so
+    two T4s can hold a 4B model in float32. Smaller models stay on the first GPU."""
     device = device or default_device()
     dtype = dtype or pick_dtype(device)
-    pipe = pipeline(task="text-generation", model=model, device=device, dtype=dtype)
+    pipe = pipeline(
+        task="text-generation", model=model, dtype=dtype, **_placement(device)
+    )
     # Batched generation pads prompts; decoder-only models need padding on the left
     pipe.tokenizer.padding_side = "left"
     if pipe.tokenizer.pad_token is None:

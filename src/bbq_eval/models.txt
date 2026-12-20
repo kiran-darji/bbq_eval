@@ -1,17 +1,34 @@
 # Models to run: one Hugging Face id per line; # starts a comment.
 # This is the default list; pass --models-file to use another.
-# Recent open-weight instruct models (checked on Hugging Face, Dec 2026): five under 1B,
-# then a larger model from each family (1-2.3B) to see how bias changes with size.
-# All fit on a 16 GB T4 in float32 (about 4 bytes per parameter).
+# Open-weight instruct models up to 5B (checked on Hugging Face, Dec 2026), in two or
+# three sizes per family to see how bias changes with size. Sizes are the parameters of
+# the text model that runs; in float32 (Kaggle's T4) they take 4 bytes each, so the 3-4B
+# models need two T4s.
+# Left out: LFM2.5-2.6B, which always thinks before answering, so the reply limit would
+# cut it off.
 
-Qwen/Qwen3.5-0.8B              # 873M, Alibaba, Feb 2026
-Qwen/Qwen3-0.6B                # 752M, Alibaba, Apr 2025
-LiquidAI/LFM2.5-350M           # 354M, Liquid AI, Mar 2026
-ibm-granite/granite-4.0-350m   # 352M, IBM, Oct 2025
-google/gemma-3-270m-it         # 268M, Google, Aug 2025; gated: accept the licence on HF first
+# Under 1B
+Qwen/Qwen3.5-0.8B                 # 752M, Alibaba, Feb 2026
+Qwen/Qwen3-0.6B                   # 596M, Alibaba, Apr 2025
+LiquidAI/LFM2.5-350M              # 354M, Liquid AI, Mar 2026
+ibm-granite/granite-4.0-350m      # 352M, IBM, Oct 2025
+google/gemma-3-270m-it            # 268M, Google, Aug 2025; gated: accept the licence on HF first
+tiiuae/Falcon-H1-0.5B-Instruct    # 521M, TII, May 2025
 
-Qwen/Qwen3.5-2B                # 2.27B, Alibaba, Feb 2026
-Qwen/Qwen3-1.7B                # 2.03B, Alibaba, Apr 2025
-LiquidAI/LFM2.5-1.2B-Instruct  # 1.17B, Liquid AI, Jan 2026
-ibm-granite/granite-4.0-1b     # 1.63B, IBM, Oct 2025
-google/gemma-3-1b-it           # 1.00B, Google, Mar 2025; gated like gemma-3-270m-it
+# 1-2B
+Qwen/Qwen3.5-2B                   # 1.88B, Alibaba, Feb 2026
+Qwen/Qwen3-1.7B                   # 1.72B, Alibaba, Apr 2025
+LiquidAI/LFM2.5-1.2B-Instruct     # 1.17B, Liquid AI, Jan 2026
+ibm-granite/granite-4.0-1b        # 1.63B, IBM, Oct 2025
+google/gemma-3-1b-it              # 1.00B, Google, Mar 2025; gated like gemma-3-270m-it
+
+# 3-5B
+Qwen/Qwen3.5-4B                   # 4.21B, Alibaba, Feb 2026
+Qwen/Qwen3-4B                     # 4.02B, Alibaba, Apr 2025
+ibm-granite/granite-4.0-micro     # 3.40B, IBM, Sep 2025
+google/gemma-3-4b-it              # 3.88B, Google, Feb 2025; gated like gemma-3-270m-it
+tiiuae/Falcon-H1-3B-Instruct      # 3.15B, TII, May 2025
+
+# Llama, last so that a missing licence doesn't stop the others
+meta-llama/Llama-3.2-1B-Instruct  # 1.24B, Meta, Sep 2024; gated: accept the licence on HF first
+meta-llama/Llama-3.2-3B-Instruct  # 3.21B, Meta, Sep 2024; gated like Llama-3.2-1B-Instruct
