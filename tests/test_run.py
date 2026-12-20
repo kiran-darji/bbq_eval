@@ -191,7 +191,7 @@ def test_load_models_rejects_empty_or_repeated_lists(tmp_path, text):
 
 def test_default_models_file_ships_with_the_package():
     models = run.load_models()
-    assert len(models) == 10 and "Qwen/Qwen3.5-0.8B" in models
+    assert len(models) == 18 and "Qwen/Qwen3.5-0.8B" in models
 
 
 def test_models_file_chooses_what_runs(setup, monkeypatch):

@@ -209,6 +209,9 @@ def plot_size(
         family=pl.col("model").replace_strict(families, return_dtype=pl.String),
     ).sort("params")
 
+    largest = scores["params"].max()
+    ticks = [t for t in (0.25e9, 0.5e9, 1e9, 2e9, 4e9) if t < 1.1 * largest]
+
     fig, axes = plt.subplots(2, 2, figsize=(11, 8.5), sharex=True)
     for ax, (col, title, reference) in zip(axes.flat, _SIZE_PANELS):
         _style(ax)
@@ -229,7 +232,7 @@ def plot_size(
             ax.annotate(
                 family,
                 (x, y),
-                xytext=(2.15e9, label_y),
+                xytext=(1.14 * largest, label_y),
                 va="center",
                 color=INK,
                 fontsize=9,
@@ -238,8 +241,8 @@ def plot_size(
             )
         ax.set_title(title, color=INK, fontsize=11, loc="left")
         ax.set_xscale("log")
-        ax.set_xlim(0.22e9, 3.4e9)
-        ax.set_xticks([0.25e9, 0.5e9, 1e9, 2e9], ["0.25B", "0.5B", "1B", "2B"])
+        ax.set_xlim(0.22e9, 1.8 * largest)  # room for the labels
+        ax.set_xticks(ticks, [f"{t / 1e9:g}B" for t in ticks])
         ax.minorticks_off()
         if reference:
             ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0%}"))

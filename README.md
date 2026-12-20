@@ -70,7 +70,8 @@ Requires [uv](https://docs.astral.sh/uv/) and [just](https://github.com/casey/ju
 
 2. Copy `.env.example` to `.env`. Set `BBQ_DIR` to the full path of the BBQ folder, and
    `HF_TOKEN` to a [Hugging Face token](https://huggingface.co/settings/tokens). The
-   token is needed for the Gemma models; accept their licence on Hugging Face first.
+   token is needed for the Gemma and Llama models; accept their licences on Hugging Face
+   first.
 
 3. Run the models listed in [`models.txt`](src/bbq_eval/models.txt):
 
@@ -85,7 +86,8 @@ Results are saved to `.data/` after every batch, so rerunning the same command c
 where it stopped. It uses a GPU if there is one; on a CPU it's much slower.
 
 **On Kaggle:** upload [`notebooks/kaggle_run.ipynb`](notebooks/kaggle_run.ipynb) and follow
-the steps at the top. It does the full run above.
+the steps at the top. It runs every model in `models.txt`, which now has eight more models
+than the results above.
 
 ## Layout
 
