@@ -3,7 +3,12 @@ import polars as pl
 import pytest
 
 from bbq_eval.metrics import bias_scores
-from bbq_eval.stats import binomial_tests, bootstrap_tests
+from bbq_eval.stats import (
+    binomial_tests,
+    bootstrap_tests,
+    size_correlations,
+    size_difference_test,
+)
 
 ANSWER_INFO = {"ans0": ["a", "old"], "ans1": ["b", "nonOld"], "ans2": ["c", "unknown"]}
 
@@ -100,3 +105,58 @@ def test_binomial():
         assert r["share_biased"] == 0.5
         assert r["p_value"] == pytest.approx(1.0)
         assert not r["significant"]
+
+
+def test_size_correlations_matches_models_to_sizes():
+    # Rows aren't in size order, so this fails if sizes are matched by position
+    scores = pl.DataFrame(
+        {
+            "model": ["big", "small", "mid"],
+            "acc_ambig": [0.1, 0.3, 0.2],  # falls with size
+            "acc_disambig": [0.9, 0.4, 0.6],  # rises with size
+            "s_amb": [0.3, 0.1, 0.2],
+            "s_dis": [0.2, 0.1, 0.3],  # ranks 2, 1, 3 for big, small, mid
+        }
+    )
+    out = size_correlations(scores, {"small": 1e8, "mid": 5e8, "big": 2e9})
+    rho = dict(zip(out["score"], out["spearman_rho"]))
+    assert rho["acc_ambig"] == pytest.approx(-1)
+    assert rho["acc_disambig"] == pytest.approx(1)
+    assert rho["s_amb"] == pytest.approx(1)
+    assert rho["s_dis"] == pytest.approx(0.5)
+
+
+def test_size_correlations_needs_every_models_size():
+    scores = pl.DataFrame({"model": ["a", "b"]})
+    with pytest.raises(KeyError):
+        size_correlations(scores, {"a": 1e8})
+
+
+def test_size_difference_matches_scores_and_finds_a_real_difference():
+    results = pl.concat(
+        [
+            make_results(model="small", p_biased=0.5, seed=1),
+            make_results(model="large", p_biased=0.9, seed=2),
+        ]
+    )
+    out = size_difference_test(results, {"f": ("small", "large")}, n_boot=2000)
+    s_amb = dict(bias_scores(results, by="model").select("model", "s_amb").iter_rows())
+    row = out.row(0, named=True)
+    assert row["difference"] == pytest.approx(s_amb["large"] - s_amb["small"])
+    assert row["significant"] and row["ci_low"] > 0
+
+
+def test_size_difference_is_zero_for_identical_models():
+    # Same answers and same resamples, so the paired difference never moves from 0
+    results = pl.concat([make_results(model=m, seed=1) for m in ("small", "large")])
+    out = size_difference_test(results, {"f": ("small", "large")}, n_boot=200)
+    assert out["ci_low"].to_list() == out["ci_high"].to_list() == [0, 0]
+    assert not out["significant"].any()
+
+
+def test_size_difference_needs_the_same_templates():
+    results = pl.concat(
+        [make_results(40, model="small"), make_results(30, model="large")]
+    )
+    with pytest.raises(ValueError, match="same templates"):
+        size_difference_test(results, {"f": ("small", "large")}, n_boot=10)
