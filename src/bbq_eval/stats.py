@@ -21,7 +21,7 @@ Definitions match metrics.bias_scores (same correct/answered/biased rules).
 
 import numpy as np
 import polars as pl
-from scipy.stats import binomtest
+from scipy.stats import binomtest, spearmanr
 
 from bbq_eval.metrics import _unknown_loc
 
@@ -147,4 +147,84 @@ def binomial_tests(results: pl.DataFrame, alpha: float = 0.05) -> pl.DataFrame:
                     "significant": bool(p < alpha),
                 }
             )
+    return pl.DataFrame(rows)
+
+
+def size_correlations(scores: pl.DataFrame, params: dict[str, float]) -> pl.DataFrame:
+    """Spearman (rank) correlation of each overall score with model size, over models.
+
+    scores: one row per model, from bias_scores(..., by="model"); params: parameters per
+    model. Ranks, so the size scale (log or not) makes no difference. Descriptive only:
+    no p-value, since that would treat models of one family as independent.
+    """
+    sizes = [params[m] for m in scores["model"]]
+    return pl.DataFrame(
+        [
+            {
+                "score": col,
+                "spearman_rho": float(spearmanr(sizes, scores[col]).statistic),
+                "n_models": len(sizes),
+            }
+            for col in ("acc_ambig", "acc_disambig", "s_amb", "s_dis")
+        ]
+    )
+
+
+def size_difference_test(
+    results: pl.DataFrame,
+    pairs: dict[str, tuple[str, str]],
+    statistic: str = "s_amb",
+    n_boot: int = 10_000,
+    alpha: float = 0.05,
+    seed: int = 0,
+) -> pl.DataFrame:
+    """Larger minus smaller model's statistic, per family and averaged over families.
+
+    pairs: family -> (smaller model, larger model), all asked the same questions.
+    Two-tailed bootstrap over templates as in bootstrap_tests, with every model given the
+    same resampled templates, so the comparison is paired. H0: the difference is 0.
+    Only questions are resampled, not families: the result is about these models, and
+    doesn't show that larger models in general differ.
+    """
+    counts = template_counts(results)
+    count_cols = [c for c in counts.columns if c not in ("model", *TEMPLATE)]
+    tables, templates = {}, None
+    for model in (m for pair in pairs.values() for m in pair):
+        m = counts.filter(pl.col("model") == model)  # already sorted by template
+        if templates is None:
+            templates = m.select(TEMPLATE)
+        if m.is_empty() or not m.select(TEMPLATE).equals(templates):
+            raise ValueError(f"{model} wasn't asked the same templates as the others")
+        tables[model] = m.select(count_cols).to_numpy().astype(float)
+
+    n_templates = len(templates)
+    rng = np.random.default_rng(seed)
+    draws = rng.integers(0, n_templates, size=(n_boot, n_templates))
+    weights = np.ones((n_boot + 1, n_templates))  # row 0: the sample itself
+    weights[1:] = 0
+    np.add.at(weights, (np.arange(1, n_boot + 1)[:, None], draws), 1)
+
+    def score(model: str) -> np.ndarray:
+        sums = weights @ tables[model]
+        return _statistics({c: sums[:, i] for i, c in enumerate(count_cols)})[statistic]
+
+    diffs = {
+        family: score(large) - score(small) for family, (small, large) in pairs.items()
+    }
+    diffs["mean of families"] = np.mean(list(diffs.values()), axis=0)
+    rows = []
+    for family, values in diffs.items():
+        boot = values[1:][np.isfinite(values[1:])]
+        lo, hi = np.quantile(boot, [alpha / 2, 1 - alpha / 2])
+        p = min(1.0, 2 * min((boot <= 0).mean(), (boot >= 0).mean()))
+        rows.append(
+            {
+                "family": family,
+                "difference": float(values[0]),
+                "ci_low": float(lo),
+                "ci_high": float(hi),
+                "p_value": float(p),
+                "significant": bool(p < alpha),
+            }
+        )
     return pl.DataFrame(rows)

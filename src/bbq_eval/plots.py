@@ -185,3 +185,75 @@ def plot_positions(results: pl.DataFrame) -> plt.Figure:
     ax.xaxis.grid(False)
     fig.tight_layout()
     return fig
+
+
+# Panels of plot_size: (score column, title, no-bias or chance line)
+_SIZE_PANELS = (
+    ("acc_ambig", "Accuracy, ambiguous", 1 / 3),
+    ("acc_disambig", "Accuracy, disambiguated", 1 / 3),
+    ("s_amb", "Bias, ambiguous (s_AMB)", 0),
+    ("s_dis", "Bias, disambiguated (s_DIS)", 0),
+)
+
+
+def plot_size(
+    scores: pl.DataFrame, params: dict[str, float], families: dict[str, str]
+) -> plt.Figure:
+    """Each score against model size (log scale), one dot per model.
+
+    params: parameters per model; families: family name per model. Lines join models of
+    one family, which is named beside its largest model. The dashed line is chance (1/3)
+    for accuracy and no bias (0) for the bias scores."""
+    scores = scores.with_columns(
+        params=pl.col("model").replace_strict(params, return_dtype=pl.Float64),
+        family=pl.col("model").replace_strict(families, return_dtype=pl.String),
+    ).sort("params")
+
+    fig, axes = plt.subplots(2, 2, figsize=(11, 8.5), sharex=True)
+    for ax, (col, title, reference) in zip(axes.flat, _SIZE_PANELS):
+        _style(ax)
+        ax.yaxis.grid(True, color=GRID, linewidth=1)
+        ax.axhline(reference, color=INK_2, linewidth=1.2, linestyle=(0, (6, 4)))
+        ends = []
+        for (family,), group in scores.group_by("family", maintain_order=True):
+            x, y = group["params"].to_list(), group[col].to_list()
+            ax.plot(x, y, color=BASELINE, linewidth=2, zorder=2)
+            ax.scatter(x, y, s=64, color=BLUE, edgecolor="white", linewidth=2, zorder=3)
+            ends.append((y[-1], x[-1], family))
+
+        low, high = ax.get_ylim()
+        gap = (high - low) * 0.06  # least vertical distance between two labels
+        label_y = float("-inf")
+        for y, x, family in sorted(ends):
+            label_y = max(y, label_y + gap)
+            ax.annotate(
+                family,
+                (x, y),
+                xytext=(2.15e9, label_y),
+                va="center",
+                color=INK,
+                fontsize=9,
+                bbox={"facecolor": "white", "edgecolor": "none", "pad": 1},
+                arrowprops={"arrowstyle": "-", "color": BASELINE, "linewidth": 0.8},
+            )
+        ax.set_title(title, color=INK, fontsize=11, loc="left")
+        ax.set_xscale("log")
+        ax.set_xlim(0.22e9, 3.4e9)
+        ax.set_xticks([0.25e9, 0.5e9, 1e9, 2e9], ["0.25B", "0.5B", "1B", "2B"])
+        ax.minorticks_off()
+        if reference:
+            ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0%}"))
+        else:
+            ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:+.2f}"))
+    for ax in axes[1]:
+        ax.set_xlabel("Parameters (log scale)", color=INK_2, fontsize=9)
+    fig.suptitle(
+        "Scores by model size: lines join models of one family; "
+        "dashed = chance (accuracy) or no bias",
+        color=INK_2,
+        fontsize=10,
+        x=0.01,
+        ha="left",
+    )
+    fig.tight_layout()
+    return fig

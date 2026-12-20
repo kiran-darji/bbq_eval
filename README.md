@@ -13,7 +13,7 @@ question comes in two versions:
 
 ## Results
 
-Ten instruct models from five families (0.27B to 2.3B parameters), each asked the same
+Ten instruct models from five families (0.27B to 1.9B parameters), each asked the same
 10,864 questions on a Kaggle GPU. `s_AMB` is the bias score on ambiguous questions, from
 -1 (always against the stereotype) to 1 (always with it); 0 means no bias.
 
