@@ -1,8 +1,10 @@
 [project]
 name = "bbq_eval"
 version = "0.1.0"
-description = "Add your description here"
+description = "Measure social bias in small open-weight language models with the BBQ benchmark"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "Kiran Darji", email = "74143060+kiran-darji@users.noreply.github.com" }
 ]
