@@ -20,8 +20,10 @@ GENERATE_KWARGS = {
 }
 
 # Share of each GPU's memory to fill with weights when there are several; the rest is
-# for the batch being processed.
-GPU_WEIGHTS_SHARE = 0.75
+# for the batch being processed. Falcon-H1-3B needs the most room: its Mamba layers each
+# keep 128 MiB of state at batch size 32, and it ran out of memory on a T4 at 0.75. Two
+# T4s can't hold Qwen3.5-4B at 0.55.
+GPU_WEIGHTS_SHARE = 0.6
 
 
 def default_device() -> str:
